@@ -34,10 +34,10 @@ bin directory. Run this block in Bash:
     download_dir=$(mktemp -d)
     trap 'rm -rf -- "$download_dir"' EXIT
     curl --fail --silent --show-error --location \
-        https://github.com/mubeenomics/logshuru/releases/download/v2.1.0/logshuru.sh \
+        https://github.com/mubeenomics/logshuru/releases/download/v2.1.1/logshuru.sh \
         --output "$download_dir/logshuru.sh"
     printf '%s  %s\n' \
-        1a7b88618b7e9d933d102a2f4c0d9b5715eb7f6c0a64d897ecdb489cc53bfcc2 \
+        885d0dd517880e109c72c99856cde0aacad1d8d9906dd5aa3737271a153bad58 \
         "$download_dir/logshuru.sh" | sha256sum --check --strict
     mkdir -p "$HOME/.local/bin"
     install -m 755 "$download_dir/logshuru.sh" "$HOME/.local/bin/logshuru"

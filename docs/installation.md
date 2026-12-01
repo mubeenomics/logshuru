@@ -1,4 +1,5 @@
 # Installation and platform requirements
+7b88618b7e9d933d102a2f4c0d9b5715eb7f6c0a64d897ecdb489cc53bfcc2
 
 [Quick start](../README.md) · [Usage](usage.md) · [Configuration](configuration.md)
 
@@ -66,7 +67,7 @@ the installation commands, use `shasum -a 256 --check --strict` instead.
 
 ## Version-pinned download
 
-The following installs **v2.1.0**, pinned to its full release commit and published
+The following installs **v2.1.1**, pinned to its full release commit and published
 SHA-256. It stops on download or checksum failure. To choose another reviewed
 revision, set both `LOGSHURU_REVISION` and `LOGSHURU_SHA256` beforehand using
 values from its trusted checkout or release notes.
@@ -74,8 +75,8 @@ values from its trusted checkout or release notes.
 ```bash
 (
     set -euo pipefail
-    LOGSHURU_REVISION=${LOGSHURU_REVISION:-8c09f2a3192d56d276f764406e7780cd88d768e5}
-    LOGSHURU_SHA256=${LOGSHURU_SHA256:-1a7b88618b7e9d933d102a2f4c0d9b5715eb7f6c0a64d897ecdb489cc53bfcc2}
+    LOGSHURU_REVISION=${LOGSHURU_REVISION:-2760e2a6f28dad29389876834da681d80eb14ab6}
+    LOGSHURU_SHA256=${LOGSHURU_SHA256:-885d0dd517880e109c72c99856cde0aacad1d8d9906dd5aa3737271a153bad58}
     [[ "$LOGSHURU_REVISION" =~ ^[0-9a-f]{40}$ ]]
     [[ "$LOGSHURU_SHA256" =~ ^[0-9a-f]{64}$ ]]
     download_dir=$(mktemp -d)
@@ -107,12 +108,12 @@ run `sudo install -m 755 logshuru.sh /usr/local/bin/logshuru`.
 
 ## Release assets and integrity
 
-The [v2.1.0 release](https://github.com/mubeenomics/logshuru/releases/tag/v2.1.0)
+The [v2.1.1 release](https://github.com/mubeenomics/logshuru/releases/tag/v2.1.1)
 provides `logshuru.sh` and `SHA256SUMS`. The assets and commit-pinned installation
 have been verified against the same hash:
 
 ```text
-1a7b88618b7e9d933d102a2f4c0d9b5715eb7f6c0a64d897ecdb489cc53bfcc2
+885d0dd517880e109c72c99856cde0aacad1d8d9906dd5aa3737271a153bad58
 ```
 
 When downloading both assets into one directory, verify them with
