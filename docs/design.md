@@ -73,8 +73,9 @@ failing probe keeps `date`, so genuine date failures still surface as errors.
 
 File logging duplicates records and attempts destinations independently: a failed
 stream should not prevent a useful file copy, or vice versa. No rollback can undo
-bytes already written. Per-event append keeps file handling small; rotation,
-retention, locking, and transactional delivery remain external responsibilities.
+bytes already written. Per-event append keeps file handling small; rotation and
+retention stay external. Interprocess serialization is opt-in via
+`LOGSHURU_FILE_LOCK=1` and degrades to unlocked appends without `flock`.
 Detailed failure semantics live in the [file reference](configuration.md#file-logging).
 
 ## Documentation and maintenance

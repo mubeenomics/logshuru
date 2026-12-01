@@ -101,15 +101,23 @@ threshold, use `set_log_level`.
 | `LOG_LEVEL` | `PROCESS` | Minimum severity |
 | `LOGSHURU_COLOR` | `auto` | auto / always / never |
 | `LOGSHURU_OUTPUT` | `stdout` | stdout / stderr / split |
+| `LOGSHURU_SPLIT_LEVEL` | `WARNING` | stderr cutoff in split mode |
 | `LOGSHURU_FORMAT` | `text` | text / json |
 | `LOGSHURU_TIMESTAMP_FORMAT` | `%F %T.%3N` | GNU-date format |
 | `LOGSHURU_TZ` | Inherited TZ/local time | UTC or installed IANA zone |
 | `LOGSHURU_FILE` | Disabled | Append a duplicate record to a file |
+| `LOGSHURU_FILE_LOCK` | `0` | Serialize file appends with flock |
+| `LOGSHURU_SANITIZE` | `0` | Render control bytes visibly in text |
 
 ```bash
 LOGSHURU_OUTPUT=stderr logshuru INFO "Keep stdout available for data"
 LOGSHURU_FORMAT=json logshuru INFO "Machine-readable event"
 ```
+
+One-off CLI runs can pass the same settings as flags instead of environment
+prefixes: `--level`, `--format`, `--file`, `--tz`, and `--color` precede the
+level and message. `logshuru --doctor` checks the shell, date capabilities,
+timezone resolution, color detection, and file-sink writability.
 
 The [configuration reference](docs/configuration.md) covers defaults, validation,
 precedence, stream routing, colors, timestamps, file failures, and JSON schema.
@@ -123,7 +131,8 @@ precedence, stream routing, colors, timestamps, file failures, and JSON schema.
 - Records default to stdout; diagnostics use stderr. Choose
   `LOGSHURU_OUTPUT=stderr` to keep logs separate from application data.
 - Text preserves real newlines and terminal escapes. Use JSON for single-line
-  framing of untrusted messages or metadata.
+  framing of untrusted messages, or `LOGSHURU_SANITIZE=1` to render control
+  bytes visibly in text mode.
 - Each new Bash process must source the library; functions are not automatically
   exported. `_logshuru_*` names are private implementation details.
 

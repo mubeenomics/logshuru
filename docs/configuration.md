@@ -9,10 +9,13 @@
 | `LOG_LEVEL` | `PROCESS` | Minimum severity: TRACE through CRITICAL |
 | `LOGSHURU_COLOR` | `auto` | `auto`, `always`, `never` |
 | `LOGSHURU_OUTPUT` | `stdout` | `stdout`, `stderr`, `split` |
+| `LOGSHURU_SPLIT_LEVEL` | `WARNING` | stderr cutoff in split mode: any level |
 | `LOGSHURU_FORMAT` | `text` | `text`, `json` |
 | `LOGSHURU_TIMESTAMP_FORMAT` | `%F %T.%3N` | GNU-date format |
 | `LOGSHURU_TZ` | Inherited TZ/local time | `UTC` or installed IANA zone |
 | `LOGSHURU_FILE` | Disabled | Duplicate append destination |
+| `LOGSHURU_FILE_LOCK` | `0` | `0`/`1`: serialize appends with flock |
+| `LOGSHURU_SANITIZE` | `0` | `0`/`1`: render control bytes visibly in text |
 
 ## Initialization
 
@@ -73,12 +76,17 @@ always contain colors; `LOGSHURU_COLOR=always` restores that behavior.
 | --- | --- |
 | `stdout` | All levels to stdout |
 | `stderr` | All levels to stderr |
-| `split` | WARNING/ERROR/CRITICAL to stderr; lower levels to stdout |
+| `split` | `LOGSHURU_SPLIT_LEVEL` and above to stderr; lower levels to stdout |
 
 ```bash
 LOGSHURU_OUTPUT=stderr logshuru INFO "Processing item"
 LOGSHURU_OUTPUT=split logshuru WARNING "Check item"
+LOGSHURU_OUTPUT=split LOGSHURU_SPLIT_LEVEL=ERROR logshuru WARNING "Still data"
 ```
+
+`LOGSHURU_SPLIT_LEVEL` (default `WARNING`) accepts any level name and moves the
+stderr cutoff in split mode. It is validated like other settings: an invalid
+name fails initialization with status `1`.
 
 Only records are routed. Usage/configuration/invalid-call diagnostics always use
 stderr. Help/version/getter output always uses stdout. Setter INFO notifications
@@ -161,9 +169,12 @@ append does not roll back stream output or partial file bytes. Timestamp failure
 emits neither copy. Setter notification failure leaves the valid level change
 applied while returning nonzero.
 
-There is no rotation, retention, or interprocess locking. Use external rotation
-when needed; use shell redirection to suppress the stream when only a file copy
-is desired.
+There is no rotation or retention. Interprocess locking is opt-in:
+`LOGSHURU_FILE_LOCK=1` serializes each append across processes using
+`flock` when available; without `flock`, appends continue unlocked after one
+stderr warning. Locking opens, locks, writes, and closes per event, so it does
+not batch writes or reorder records. Use external rotation when needed; use
+shell redirection to suppress the stream when only a file copy is desired.
 
 ## JSON Lines
 

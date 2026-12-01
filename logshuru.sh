@@ -11,7 +11,7 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2))); 
 fi
 
 # Internal state and helpers use a reserved project namespace.
-_logshuru_version="2.1.1"
+_logshuru_version="2.2.0"
 _logshuru_default_log_level="PROCESS"
 
 # The ordered level names are the single source for the valid-level list and
@@ -79,8 +79,17 @@ _logshuru_setting_error() {
 # Validate and commit every setting as one transaction. A failed (re-)source
 # must not leave half-updated state: every value is checked before anything
 # is committed, so previously committed settings stay exactly as they were.
+# NAME=value arguments override the environment; the CLI uses them for its
+# option flags.
 _logshuru_apply_settings() {
-	local level=${LOG_LEVEL:-$_logshuru_default_log_level}
+	local -A overrides
+	overrides=()
+	local override
+	for override in "$@"; do
+		overrides[${override%%=*}]=${override#*=}
+	done
+
+	local level=${overrides[LOG_LEVEL]:-${LOG_LEVEL:-$_logshuru_default_log_level}}
 	local level_input=$level
 	level=$(_logshuru_upper "$level")
 	if [[ -z "${_logshuru_levels[$level]:-}" ]]; then
@@ -88,7 +97,7 @@ _logshuru_apply_settings() {
 		return 1
 	fi
 
-	local color_mode=${LOGSHURU_COLOR:-auto}
+	local color_mode=${overrides[LOGSHURU_COLOR]:-${LOGSHURU_COLOR:-auto}}
 	local color_mode_input=$color_mode
 	color_mode=$(_logshuru_lower "$color_mode")
 	case "$color_mode" in
@@ -99,7 +108,7 @@ _logshuru_apply_settings() {
 		;;
 	esac
 
-	local output_mode=${LOGSHURU_OUTPUT:-stdout}
+	local output_mode=${overrides[LOGSHURU_OUTPUT]:-${LOGSHURU_OUTPUT:-stdout}}
 	local output_mode_input=$output_mode
 	output_mode=$(_logshuru_lower "$output_mode")
 	case "$output_mode" in
@@ -110,7 +119,15 @@ _logshuru_apply_settings() {
 		;;
 	esac
 
-	local timezone=${LOGSHURU_TZ:-}
+	local split_level=${overrides[LOGSHURU_SPLIT_LEVEL]:-${LOGSHURU_SPLIT_LEVEL:-WARNING}}
+	local split_level_input=$split_level
+	split_level=$(_logshuru_upper "$split_level")
+	if [[ -z "${_logshuru_levels[$split_level]:-}" ]]; then
+		_logshuru_setting_error "Invalid LOGSHURU_SPLIT_LEVEL: $split_level_input" "Valid levels: $_logshuru_valid_levels"
+		return 1
+	fi
+
+	local timezone=${overrides[LOGSHURU_TZ]:-${LOGSHURU_TZ:-}}
 	local timezone_input=$timezone
 	# Anchor a relative zoneinfo directory at initialization, mirroring the
 	# LOGSHURU_FILE anchoring below: a later cd would otherwise make the
@@ -128,13 +145,23 @@ _logshuru_apply_settings() {
 		return 1
 	fi
 
-	local file=${LOGSHURU_FILE:-}
+	local file=${overrides[LOGSHURU_FILE]:-${LOGSHURU_FILE:-}}
 	case "$file" in
 	"" | /*) ;;
 	*) file="$PWD/$file" ;;
 	esac
 
-	local format=${LOGSHURU_FORMAT:-text}
+	local file_lock=${overrides[LOGSHURU_FILE_LOCK]:-${LOGSHURU_FILE_LOCK:-0}}
+	case "$file_lock" in
+	1 | true) file_lock=1 ;;
+	"" | 0 | false) file_lock=0 ;;
+	*)
+		_logshuru_setting_error "Invalid LOGSHURU_FILE_LOCK: $file_lock" "Valid values: 0 1"
+		return 1
+		;;
+	esac
+
+	local format=${overrides[LOGSHURU_FORMAT]:-${LOGSHURU_FORMAT:-text}}
 	local format_input=$format
 	format=$(_logshuru_lower "$format")
 	case "$format" in
@@ -145,15 +172,28 @@ _logshuru_apply_settings() {
 		;;
 	esac
 
+	local sanitize=${overrides[LOGSHURU_SANITIZE]:-${LOGSHURU_SANITIZE:-0}}
+	case "$sanitize" in
+	1 | true) sanitize=1 ;;
+	"" | 0 | false) sanitize=0 ;;
+	*)
+		_logshuru_setting_error "Invalid LOGSHURU_SANITIZE: $sanitize" "Valid values: 0 1"
+		return 1
+		;;
+	esac
+
 	# Commit only after every check has passed.
 	_logshuru_current_log_level=$level
 	_logshuru_color_mode=$color_mode
 	_logshuru_output_mode=$output_mode
+	_logshuru_split_level=$split_level
 	_logshuru_timestamp_format=${LOGSHURU_TIMESTAMP_FORMAT:-'%F %T.%3N'}
 	_logshuru_timezone=$timezone
 	_logshuru_zoneinfo_dir=$zoneinfo_dir
 	_logshuru_file=$file
+	_logshuru_file_lock=$file_lock
 	_logshuru_format=$format
+	_logshuru_sanitize=$sanitize
 	_logshuru_ready=true
 	return 0
 }
@@ -245,6 +285,138 @@ _logshuru_json_string() {
 	printf -v "$2" '"%s"' "$_json_result"
 }
 
+# Render control bytes visible in text mode, so untrusted messages cannot
+# forge extra log records or inject terminal escapes. Common whitespace gets
+# named escapes; other control bytes and DEL become hexadecimal. Bytes at or
+# above 0x80 pass through unchanged, and JSON already frames control bytes.
+_logshuru_sanitize_text() {
+	local LC_ALL=C
+	local _input="$1" _result="" _index _code
+	for ((_index = 0; _index < ${#_input}; _index++)); do
+		printf -v _code '%d' "'${_input:_index:1}"
+		case "$_code" in
+		9) _result+='\t' ;;
+		10) _result+='\n' ;;
+		13) _result+='\r' ;;
+		27) _result+='\e' ;;
+		*)
+			if ((_code < 32 || _code == 127)); then
+				printf -v _result '%s\\x%02x' "$_result" "$_code"
+			else
+				_result+="${_input:_index:1}"
+			fi
+			;;
+		esac
+	done
+	printf '%s' "$_result"
+}
+
+# Serialize file appends across processes with flock when requested. Where
+# flock is unavailable, fall back to an unlocked append after one warning.
+_logshuru_append_locked() {
+	local _record="$1" _fd
+	if ! command -v flock >/dev/null 2>&1; then
+		if [[ -z "${_logshuru_file_lock_warned:-}" ]]; then
+			_logshuru_file_lock_warned=1
+			printf 'Warning: flock is unavailable; LOGSHURU_FILE_LOCK=1 appends without a lock\n' >&2
+		fi
+		if printf '%s' "$_record" >>"$_logshuru_file"; then
+			return 0
+		fi
+		printf 'Error: Failed to append log file: %s\n' "$_logshuru_file" >&2
+		return 1
+	fi
+	if ! exec {_fd}>>"$_logshuru_file"; then
+		printf 'Error: Failed to append log file: %s\n' "$_logshuru_file" >&2
+		return 1
+	fi
+	if ! flock -x "$_fd"; then
+		exec {_fd}>&-
+		printf 'Error: Failed to lock log file: %s\n' "$_logshuru_file" >&2
+		return 1
+	fi
+	printf '%s' "$_record" >&"$_fd"
+	local _write_status=$?
+	exec {_fd}>&-
+	if ((_write_status != 0)); then
+		printf 'Error: Failed to append log file: %s\n' "$_logshuru_file" >&2
+		return 1
+	fi
+	return 0
+}
+
+# Environment doctor: verify the capabilities logshuru depends on and report
+# the active settings. Returns 1 when a required check fails; capability
+# downgrades are reported as warnings.
+_logshuru_doctor() {
+	local _failures=0 _probe
+
+	printf 'logshuru %s doctor\n' "$_logshuru_version"
+	printf 'bash: %s\n' "$BASH_VERSION"
+	if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 2))); then
+		printf '  OK: meets the Bash 4.2+ requirement\n'
+	else
+		printf '  FAIL: Bash 4.2 or later is required\n'
+		_failures=$((_failures + 1))
+	fi
+
+	_logshuru_resolve_date_cmd
+	if _probe=$(date +%3N 2>/dev/null) && [[ "$_probe" =~ ^[0-9]{3}$ ]]; then
+		printf '  OK: date provides millisecond timestamps (%s)\n' "$_logshuru_date_cmd"
+	elif command -v gdate >/dev/null 2>&1; then
+		printf '  OK: gdate provides millisecond timestamps (%s)\n' "$_logshuru_date_cmd"
+	else
+		printf '  WARN: no date/gdate with %%N support; timestamps lose milliseconds (%s)\n' "$_logshuru_date_cmd"
+	fi
+
+	case "$_logshuru_timezone" in
+	"") printf '  OK: timezone inherited from the environment\n' ;;
+	UTC) printf '  OK: timezone fixed to UTC\n' ;;
+	*)
+		if [[ -f "$_logshuru_zoneinfo_dir/$_logshuru_timezone" ]]; then
+			printf '  OK: zone %s resolves under %s\n' "$_logshuru_timezone" "$_logshuru_zoneinfo_dir"
+		else
+			printf '  FAIL: zone %s is missing under %s\n' "$_logshuru_timezone" "$_logshuru_zoneinfo_dir"
+			_failures=$((_failures + 1))
+		fi
+		;;
+	esac
+
+	printf '  color mode: %s (stdout %s, stderr %s, TERM=%s, NO_COLOR=%s)\n' \
+		"$_logshuru_color_mode" \
+		"$([[ -t 1 ]] && printf terminal || printf redirected)" \
+		"$([[ -t 2 ]] && printf terminal || printf redirected)" \
+		"${TERM:-unset}" "${NO_COLOR:-unset}"
+
+	if [[ -n "$_logshuru_file" ]]; then
+		local _file_dir=${_logshuru_file%/*}
+		if [[ -d "$_file_dir" && -w "$_file_dir" ]]; then
+			printf '  OK: log file directory is writable: %s\n' "$_file_dir"
+		else
+			printf '  FAIL: log file directory is missing or unwritable: %s\n' "$_file_dir"
+			_failures=$((_failures + 1))
+		fi
+		if ((_logshuru_file_lock)); then
+			if command -v flock >/dev/null 2>&1; then
+				printf '  OK: flock is available for locked appends\n'
+			else
+				printf '  WARN: flock is unavailable; LOGSHURU_FILE_LOCK appends unlocked\n'
+			fi
+		fi
+	else
+		printf '  OK: file logging disabled (LOGSHURU_FILE is unset)\n'
+	fi
+
+	printf 'settings: level=%s output=%s split=%s format=%s sanitize=%s\n' \
+		"$_logshuru_current_log_level" "$_logshuru_output_mode" \
+		"$_logshuru_split_level" "$_logshuru_format" "$_logshuru_sanitize"
+
+	if ((_failures > 0)); then
+		return 1
+	fi
+	return 0
+}
+
 # Display help. printf formats interpret backslash escapes only in their own
 # literal text, so caller-controlled values (like the script basename) always
 # travel through %s and can never inject terminal escapes.
@@ -260,9 +432,18 @@ _logshuru_show_help() {
 		"${help_colors["WHITE_B"]}" "${0##*/}" "${help_colors["END"]}"
 	printf '\n'
 	printf '%bUsage:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
-	printf '  As CLI:\t%s <log_level> <message>\n' "${0##*/}"
+	printf '  As CLI:\t%s [options] <log_level> <message>\n' "${0##*/}"
 	printf '  As library:\tsource %s\n' "${0##*/}"
 	printf '             \tlog <log_level> <message>\n'
+	printf '\n'
+	printf '%bOptions (CLI only; applied for this invocation):%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  --level L      Minimum level: TRACE through CRITICAL\n'
+	printf '  --format F     text or json\n'
+	printf '  --file PATH    Also append plain-text copies to PATH\n'
+	printf '  --tz ZONE      UTC or an installed IANA zone\n'
+	printf '  --color M      auto, always, or never\n'
+	printf '  --             End of options\n'
+	printf '  --doctor       Check the environment and settings, then exit\n'
 	printf '\n'
 	printf '%bExamples:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
 	printf '  %s INFO "Application started"\n' "${0##*/}"
@@ -290,7 +471,8 @@ _logshuru_show_help() {
 	printf '\n'
 	printf '%bOutput:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
 	printf '  LOGSHURU_OUTPUT=stdout|stderr|split (default: stdout)\n'
-	printf '  Split sends WARNING and above to stderr; lower levels to stdout.\n'
+	printf '  Split sends LOGSHURU_SPLIT_LEVEL and above to stderr; lower to stdout.\n'
+	printf '  LOGSHURU_SPLIT_LEVEL: any level, default WARNING.\n'
 	printf '  Usage errors use stderr; help, version, and get_log_level use stdout.\n'
 	printf '\n'
 	printf '%bTimestamps:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
@@ -301,10 +483,12 @@ _logshuru_show_help() {
 	printf '%bFile logging:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
 	printf '  LOGSHURU_FILE: append plain-text copies alongside stream output (default: off)\n'
 	printf '  Relative paths are anchored at startup/sourcing; parent directories must exist.\n'
+	printf '  LOGSHURU_FILE_LOCK=1 serializes appends across processes with flock.\n'
 	printf '\n'
 	printf '%bFormat:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
 	printf '  LOGSHURU_FORMAT=text|json (default: text)\n'
 	printf '  JSON emits one UTF-8 object per event, without logger colors.\n'
+	printf '  LOGSHURU_SANITIZE=1 renders control bytes visibly in text messages.\n'
 	printf '\n'
 	printf '%bAuthor:%b Mohammed Mubeen Shaikh\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
 	printf '%bContact:%b mubeenomics@gmail.com\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
@@ -397,7 +581,9 @@ _logshuru_emit() {
 	case "$_logshuru_output_mode" in
 	stderr) output_fd=2 ;;
 	split)
-		case "$level" in WARNING | ERROR | CRITICAL) output_fd=2 ;; esac
+		if ((${_logshuru_levels[$level]} >= ${_logshuru_levels[$_logshuru_split_level]})); then
+			output_fd=2
+		fi
 		;;
 	esac
 
@@ -435,6 +621,11 @@ _logshuru_emit() {
 			"$json_timestamp" "$json_level" "$json_file" "$json_function" "$line_no" "$json_message"
 		file_record="$stream_record"
 	else
+		# Optional text-mode anti-forgery: render control bytes visibly so
+		# untrusted messages cannot forge records or inject escapes.
+		if ((_logshuru_sanitize)); then
+			message=$(_logshuru_sanitize_text "$message")
+		fi
 		local timestamp_color="${_logshuru_colors["GREEN"]}" context_color="${_logshuru_colors["CYAN"]}" reset="${_logshuru_colors["END"]}"
 		if ! _logshuru_color_enabled "$output_fd"; then
 			color=""
@@ -469,6 +660,10 @@ _logshuru_emit() {
 		if [[ -e "$_logshuru_file" && ! -f "$_logshuru_file" ]]; then
 			printf 'Error: Log file is not a regular file: %s\n' "$_logshuru_file" >&2
 			output_status=1
+		elif ((_logshuru_file_lock)); then
+			if ! _logshuru_append_locked "$file_record"; then
+				output_status=1
+			fi
 		elif ! printf '%s' "$file_record" >>"$_logshuru_file"; then
 			printf 'Error: Failed to append log file: %s\n' "$_logshuru_file" >&2
 			output_status=1
@@ -527,6 +722,52 @@ _logshuru_main() {
 	if [[ "${1:-}" == "-v" || "${1:-}" == "--version" ]]; then
 		printf '%s v%s\n' "${0##*/}" "$_logshuru_version"
 		return
+	fi
+
+	if [[ "${1:-}" == "--doctor" ]]; then
+		_logshuru_doctor
+		return
+	fi
+
+	# Option flags mirror the environment settings for one-off CLI use; they
+	# must precede the level and message, and -- ends option parsing.
+	local -a settings_overrides
+	settings_overrides=()
+	local option
+	while [[ "${1:-}" == -* && "${1:-}" != "-" ]]; do
+		option="$1"
+		case "$option" in
+		--)
+			shift
+			break
+			;;
+		--level | --format | --file | --tz | --color)
+			if [[ -z "${2:-}" ]]; then
+				printf 'Error: %s requires a value\n' "$option" >&2
+				printf "Try '%s --help' for more information.\n" "${0##*/}" >&2
+				exit 1
+			fi
+			case "$option" in
+			--level) settings_overrides+=("LOG_LEVEL=$2") ;;
+			--format) settings_overrides+=("LOGSHURU_FORMAT=$2") ;;
+			--file) settings_overrides+=("LOGSHURU_FILE=$2") ;;
+			--tz) settings_overrides+=("LOGSHURU_TZ=$2") ;;
+			--color) settings_overrides+=("LOGSHURU_COLOR=$2") ;;
+			esac
+			shift 2
+			;;
+		*)
+			printf 'Error: Unknown option: %s\n' "$option" >&2
+			printf "Try '%s --help' for more information.\n" "${0##*/}" >&2
+			exit 1
+			;;
+		esac
+	done
+
+	if ((${#settings_overrides[@]})); then
+		if ! _logshuru_apply_settings "${settings_overrides[@]}"; then
+			exit 1
+		fi
 	fi
 
 	if [[ $# -lt 2 ]]; then

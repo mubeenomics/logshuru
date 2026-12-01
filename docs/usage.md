@@ -135,6 +135,31 @@ A text record includes timestamp, padded level, and source context:
 **Untrusted messages:** preserved newlines/terminal escapes can imitate additional
 records or formatting. Use [JSON mode](configuration.md#json-lines) for single-line
 framing of untrusted messages or metadata, including source filenames/timestamps.
+For text mode, `LOGSHURU_SANITIZE=1` renders control bytes visibly — newlines
+become `\n`, escape bytes become `\e`/`\xHH` — so untrusted text cannot forge
+records or inject formatting.
+
+## CLI options
+
+Option flags mirror the environment settings for one invocation and must precede
+the level and message. Invalid values fail with the standard
+`Error: Invalid <setting>` diagnostics; unknown options fail with a usage hint.
+`--` ends option parsing.
+
+```bash
+logshuru --level TRACE INFO "Verbose threshold for this call"
+logshuru --format json INFO "One JSON object"
+logshuru --file run.log INFO "Also captured to run.log"
+logshuru --tz UTC INFO "Timestamped in UTC"
+logshuru --color always INFO "Colors even when redirected"
+logshuru --level DEBUG -- ERROR "Level as a literal argument"
+```
+
+`logshuru --doctor` verifies the environment — Bash version, date millisecond
+capability, zone resolution, color/terminal detection, file-sink directory
+writability, and flock availability when locking is enabled — then prints the
+active settings. It returns `1` when a required check fails; capability
+downgrades are warnings.
 
 ### Source context
 
