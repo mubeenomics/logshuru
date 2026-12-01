@@ -23,7 +23,10 @@ its level would be filtered.
 ## Library functions
 
 The public functions are `log`, `set_log_level`, and `get_log_level`. Source before
-calling them, and handle initialization failure:
+calling them, and handle initialization failure: an invalid setting prints
+`Error: Invalid <setting>: <value>` plus the valid choices and returns `1`, and if
+that failure is ignored, the functions report that initialization failed rather
+than emitting with unset settings.
 
 ```bash
 source "$HOME/.local/bin/logshuru" || exit 1

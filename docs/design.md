@@ -33,8 +33,11 @@ loader-function sourcing. Declaration and assignment are separate because Bash
 reason for the Bash 4.2 floor; verified baselines live in the
 [installation guide](installation.md#platform-compatibility).
 
-Initialization failure is not transactional restoration of prior state. Callers
-must handle a failed source before using the library. Sourcing does not change
+Initialization validates every setting before committing any of it. A failed
+(re-)source leaves previously initialized state untouched; if the failure is
+ignored, the public functions stay defined and report that initialization failed
+instead of emitting with unset settings. Callers still decide how to handle a
+failed source. Sourcing does not change
 caller shell options; strict-mode recovery remains the application's choice.
 
 ## Truthful context and literal data

@@ -99,7 +99,7 @@ assert_usage_error() {
 	run --separate-stderr invoke_entrypoint set_log_level nounset ''
 	[ "$status" -eq 1 ]
 	[ -z "$output" ]
-	[[ "$stderr" == *"not a valid log level"* ]]
+	[[ "$stderr" == *"Error: Invalid log level:"* ]]
 	[[ "$stderr" != *"unbound variable"* ]]
 	[[ "$stderr" != *"bad array subscript"* ]]
 }

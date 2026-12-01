@@ -177,7 +177,7 @@ invoke_on_terminal() {
 		if [[ "$LOGSHURU_COLOR" == auto ]]; then
 			[[ "$stderr" != *$'\e['* ]]
 		else
-			[[ "$stderr" == *$'\e[1;31mInvalid log level:\e[0m'* ]]
+			[[ "$stderr" == *$'\e[1;31mError: Invalid log level:\e[0m'* ]]
 		fi
 	done
 }
@@ -199,7 +199,7 @@ invoke_on_terminal() {
 		'source "$1"; log INVALID message >/dev/null' "$LOGSHURU"
 	run --separate-stderr script -q -e -c "$command" /dev/null
 	[ "$status" -eq 1 ]
-	[[ "$output" == *$'\e[1;31mInvalid log level:\e[0m'* ]]
+	[[ "$output" == *$'\e[1;31mError: Invalid log level:\e[0m'* ]]
 	[ -z "$stderr" ]
 }
 

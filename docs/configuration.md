@@ -17,12 +17,17 @@
 ## Initialization
 
 Set environment configuration before starting the CLI or sourcing the library.
-Unset/empty values select defaults. Level/enum names are case-insensitive;
-whitespace is not trimmed (` ERROR ` is invalid). Invalid nonempty levels/enums
-fail initialization with status `1` and a plain stderr diagnostic. A failed source
-returns to its caller rather than explicitly exiting it; handle that failure
-before calling library functions. Initialization does not promise transactional
-restoration of previously initialized state.
+Unset/empty values select defaults. Level/enum names are case-insensitive under
+the C locale, so caller locales with special case mappings cannot reject valid
+names; whitespace is not trimmed (` ERROR ` is invalid). Invalid nonempty
+levels/enums fail initialization with status `1` and a uniform stderr
+diagnostic (`Error: Invalid <setting>: <value>` followed by the valid choices).
+Validation is transactional: every setting is checked before anything is
+committed, so a failed source leaves previously initialized state exactly as it
+was, and a failed first source leaves the public functions defined — they
+return `1` with `Error: logshuru initialization failed; logging is unavailable`
+instead of the shell's `command not found`. Handle the failed source before
+continuing; logging cannot proceed with invalid settings.
 
 Settings are captured at initialization. Later environment assignments do not
 reconfigure active settings; use `set_log_level` for runtime level changes.
@@ -106,7 +111,9 @@ Existing POSIX TZ values still work without a LOGSHURU_TZ override.
 
 Invalid explicit zones fail initialization with status `1`; they do not silently
 fall back to UTC. Named zones are checked under captured TZDIR (default
-`/usr/share/zoneinfo`). UTC needs no zone database. Overrides apply only to date
+`/usr/share/zoneinfo`). A relative TZDIR is anchored to the working directory at
+initialization, so a later cd cannot make zone lookup silently fall back to UTC.
+UTC needs no zone database. Overrides apply only to date
 and never change caller TZ/TZDIR. Explicit format/zone/TZDIR choices are captured
 when initialized.
 
@@ -146,7 +153,10 @@ at paths in directories only you can write. Sourcing, help/version/getter
 output, invalid calls, and filtered events do not open/create the file.
 
 Stream output is attempted first, then file append independently. Logging returns
-`1` if either fails. File errors are diagnosed on stderr when writable. Failed
+`1` if either fails. Both failures are diagnosed on stderr when it is writable;
+the stream diagnostic names the failing destination (`Error: Failed to write log
+record to stdout`) and is skipped when stderr itself is the failing target. File
+errors are diagnosed as `Error: Failed to append log file`. Failed
 append does not roll back stream output or partial file bytes. Timestamp failure
 emits neither copy. Setter notification failure leaves the valid level change
 applied while returning nonzero.

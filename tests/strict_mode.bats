@@ -90,7 +90,7 @@ setup() {
 	[[ "$output" == *"recovered"* ]]
 	[[ "$stderr" == *"Invalid log level:"* ]]
 	[[ "$stderr" == *"Usage: log"* ]]
-	[[ "$stderr" == *"not a valid log level"* ]]
+	[[ "$stderr" == *"Error: Invalid log level:"* ]]
 	[[ "$stderr" == *"Usage: set_log_level"* ]]
 }
 

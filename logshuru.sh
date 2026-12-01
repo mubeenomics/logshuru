@@ -11,9 +11,25 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2))); 
 fi
 
 # Internal state and helpers use a reserved project namespace.
-_logshuru_version="2.1.0"
+_logshuru_version="2.1.1"
 _logshuru_default_log_level="PROCESS"
-_logshuru_valid_levels='TRACE DEBUG PROCESS INFO SUCCESS WARNING ERROR CRITICAL'
+
+# The ordered level names are the single source for the valid-level list and
+# the severity table, so the two can never drift apart. Building both in one
+# explicit loop also keeps the list independent of the caller's IFS.
+declare -ga _logshuru_level_order
+_logshuru_level_order=(TRACE DEBUG PROCESS INFO SUCCESS WARNING ERROR CRITICAL)
+declare -gA _logshuru_levels
+_logshuru_levels=()
+_logshuru_valid_levels=''
+_logshuru_severity=0
+for _logshuru_entry in "${_logshuru_level_order[@]}"; do
+	_logshuru_levels[$_logshuru_entry]=$_logshuru_severity
+	_logshuru_valid_levels+="$_logshuru_entry "
+	_logshuru_severity=$((_logshuru_severity + 1))
+done
+_logshuru_valid_levels=${_logshuru_valid_levels% }
+unset _logshuru_entry _logshuru_severity
 
 # ANSI color definitions
 # Separate declaration from assignment for Bash 4.2's function-sourcing behavior.
@@ -32,93 +48,115 @@ _logshuru_colors=(
 	["END"]='\e[0m'         # Reset/End formatting
 )
 
-# Log level definitions
-declare -gA _logshuru_levels
-_logshuru_levels=(
-	["TRACE"]=0
-	["DEBUG"]=1
-	["PROCESS"]=2
-	["INFO"]=3
-	["SUCCESS"]=4
-	["WARNING"]=5
-	["ERROR"]=6
-	["CRITICAL"]=7
-)
+# Public entry points skip their own wrapper frame when capturing context.
+_logshuru_public_frame=2
 
-# Initialize current log level
-_logshuru_current_log_level=${LOG_LEVEL:-$_logshuru_default_log_level}
-_logshuru_current_log_level=${_logshuru_current_log_level^^}
-if [[ -z "${_logshuru_levels[$_logshuru_current_log_level]:-}" ]]; then
-	printf 'Invalid LOG_LEVEL: %s\nValid levels: %s\n' "$LOG_LEVEL" "$_logshuru_valid_levels" >&2
-	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
-		return 1
+# True once settings have validated and committed. Preserved across a
+# re-source, so a failed re-source keeps earlier committed state usable.
+_logshuru_ready=${_logshuru_ready:-false}
+
+# Locale-independent case conversion. Folding with the caller's locale can
+# reject valid level names (e.g. tr_TR maps lowercase i to a dotted capital I).
+_logshuru_upper() {
+	local LC_ALL=C
+	printf '%s' "${1^^}"
+}
+_logshuru_lower() {
+	local LC_ALL=C
+	printf '%s' "${1,,}"
+}
+
+# Uniform configuration-failure diagnostic: error-first, then the valid
+# choices, matching the shape of the runtime call diagnostics.
+_logshuru_setting_error() {
+	if [[ -n "${2:-}" ]]; then
+		printf 'Error: %s\n%s\n' "$1" "$2" >&2
 	else
-		exit 1
+		printf 'Error: %s\n' "$1" >&2
 	fi
-fi
+}
 
-# New output settings are read at initialization, like LOG_LEVEL.
-_logshuru_color_mode=${LOGSHURU_COLOR:-auto}
-_logshuru_color_mode=${_logshuru_color_mode,,}
-case "$_logshuru_color_mode" in
-auto | always | never) ;;
-*)
-	printf 'Invalid LOGSHURU_COLOR: %s\nValid modes: auto always never\n' "$LOGSHURU_COLOR" >&2
-	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+# Validate and commit every setting as one transaction. A failed (re-)source
+# must not leave half-updated state: every value is checked before anything
+# is committed, so previously committed settings stay exactly as they were.
+_logshuru_apply_settings() {
+	local level=${LOG_LEVEL:-$_logshuru_default_log_level}
+	local level_input=$level
+	level=$(_logshuru_upper "$level")
+	if [[ -z "${_logshuru_levels[$level]:-}" ]]; then
+		_logshuru_setting_error "Invalid LOG_LEVEL: $level_input" "Valid levels: $_logshuru_valid_levels"
 		return 1
-	else
-		exit 1
 	fi
-	;;
-esac
 
-_logshuru_output_mode=${LOGSHURU_OUTPUT:-stdout}
-_logshuru_output_mode=${_logshuru_output_mode,,}
-case "$_logshuru_output_mode" in
-stdout | stderr | split) ;;
-*)
-	printf 'Invalid LOGSHURU_OUTPUT: %s\nValid modes: stdout stderr split\n' "$LOGSHURU_OUTPUT" >&2
-	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+	local color_mode=${LOGSHURU_COLOR:-auto}
+	local color_mode_input=$color_mode
+	color_mode=$(_logshuru_lower "$color_mode")
+	case "$color_mode" in
+	auto | always | never) ;;
+	*)
+		_logshuru_setting_error "Invalid LOGSHURU_COLOR: $color_mode_input" "Valid modes: auto always never"
 		return 1
-	else
-		exit 1
-	fi
-	;;
-esac
+		;;
+	esac
 
-_logshuru_timestamp_format=${LOGSHURU_TIMESTAMP_FORMAT:-'%F %T.%3N'}
-_logshuru_timezone=${LOGSHURU_TZ:-}
-_logshuru_zoneinfo_dir=${TZDIR:-/usr/share/zoneinfo}
-if [[ -n "$_logshuru_timezone" && "$_logshuru_timezone" != UTC ]] &&
-	[[ ! "$_logshuru_timezone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ||
-		! -f "$_logshuru_zoneinfo_dir/$_logshuru_timezone" ]]; then
-	printf 'Invalid LOGSHURU_TZ: %s\nUse UTC or an installed IANA timezone name.\n' "$LOGSHURU_TZ" >&2
-	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+	local output_mode=${LOGSHURU_OUTPUT:-stdout}
+	local output_mode_input=$output_mode
+	output_mode=$(_logshuru_lower "$output_mode")
+	case "$output_mode" in
+	stdout | stderr | split) ;;
+	*)
+		_logshuru_setting_error "Invalid LOGSHURU_OUTPUT: $output_mode_input" "Valid modes: stdout stderr split"
 		return 1
-	else
-		exit 1
-	fi
-fi
+		;;
+	esac
 
-_logshuru_file=${LOGSHURU_FILE:-}
-case "$_logshuru_file" in
-"" | /*) ;;
-*) _logshuru_file="$PWD/$_logshuru_file" ;;
-esac
-
-_logshuru_format=${LOGSHURU_FORMAT:-text}
-_logshuru_format=${_logshuru_format,,}
-case "$_logshuru_format" in
-text | json) ;;
-*)
-	printf 'Invalid LOGSHURU_FORMAT: %s\nValid formats: text json\n' "$LOGSHURU_FORMAT" >&2
-	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+	local timezone=${LOGSHURU_TZ:-}
+	local timezone_input=$timezone
+	# Anchor a relative zoneinfo directory at initialization, mirroring the
+	# LOGSHURU_FILE anchoring below: a later cd would otherwise make the
+	# resolver silently fall back to UTC at emission time.
+	local zoneinfo_dir=${TZDIR:-/usr/share/zoneinfo}
+	case "$zoneinfo_dir" in
+	"") zoneinfo_dir=/usr/share/zoneinfo ;;
+	/*) ;;
+	*) zoneinfo_dir="$PWD/$zoneinfo_dir" ;;
+	esac
+	if [[ -n "$timezone" && "$timezone" != UTC ]] &&
+		[[ ! "$timezone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ||
+			! -f "$zoneinfo_dir/$timezone" ]]; then
+		_logshuru_setting_error "Invalid LOGSHURU_TZ: $timezone_input" "Use UTC or an installed IANA timezone name."
 		return 1
-	else
-		exit 1
 	fi
-	;;
-esac
+
+	local file=${LOGSHURU_FILE:-}
+	case "$file" in
+	"" | /*) ;;
+	*) file="$PWD/$file" ;;
+	esac
+
+	local format=${LOGSHURU_FORMAT:-text}
+	local format_input=$format
+	format=$(_logshuru_lower "$format")
+	case "$format" in
+	text | json) ;;
+	*)
+		_logshuru_setting_error "Invalid LOGSHURU_FORMAT: $format_input" "Valid formats: text json"
+		return 1
+		;;
+	esac
+
+	# Commit only after every check has passed.
+	_logshuru_current_log_level=$level
+	_logshuru_color_mode=$color_mode
+	_logshuru_output_mode=$output_mode
+	_logshuru_timestamp_format=${LOGSHURU_TIMESTAMP_FORMAT:-'%F %T.%3N'}
+	_logshuru_timezone=$timezone
+	_logshuru_zoneinfo_dir=$zoneinfo_dir
+	_logshuru_file=$file
+	_logshuru_format=$format
+	_logshuru_ready=true
+	return 0
+}
 
 # Resolved lazily on the first emitted record, so sourcing never runs date.
 _logshuru_date_cmd=''
@@ -207,7 +245,9 @@ _logshuru_json_string() {
 	printf -v "$2" '"%s"' "$_json_result"
 }
 
-# Display help
+# Display help. printf formats interpret backslash escapes only in their own
+# literal text, so caller-controlled values (like the script basename) always
+# travel through %s and can never inject terminal escapes.
 _logshuru_show_help() {
 	local -A help_colors=()
 	local name
@@ -216,57 +256,58 @@ _logshuru_show_help() {
 		for name in "${!_logshuru_colors[@]}"; do help_colors[$name]="${_logshuru_colors[$name]}"; done
 	fi
 
-	echo -e "${help_colors["WHITE_B"]}${0##*/}${help_colors["END"]} - A Bash logger for color-coded logging with multiple log levels and context info."
-	echo
-	echo -e "${help_colors["WHITE_B"]}Usage:${help_colors["END"]}"
-	echo -e "  As CLI tool:\t${0##*/} <log_level> <message>"
-	echo -e "  As library:\tsource ${0##*/}"
-	echo -e "             \tlog <log_level> <message>"
-	echo
-	echo -e "${help_colors["WHITE_B"]}Examples:${help_colors["END"]}"
-	echo -e "  ${0##*/} INFO \"Application started\""
-	echo -e "  ${0##*/} ERROR \"Failed to connect to database\""
-	echo -e "  source ${0##*/} && log DEBUG \"Debug message\""
-	echo
-	echo -e "${help_colors["WHITE_B"]}Available log levels:${help_colors["END"]}"
-	echo -e "  ${help_colors["CYAN_B"]}TRACE${help_colors["END"]}     - Detailed tracing information"
-	echo -e "  ${help_colors["BLUE_B"]}DEBUG${help_colors["END"]}     - Debugging messages"
-	echo -e "  ${help_colors["PURPLE"]}PROCESS${help_colors["END"]}   - Process-level messages (Default)"
-	echo -e "  ${help_colors["WHITE_B"]}INFO${help_colors["END"]}      - General information"
-	echo -e "  ${help_colors["GREEN_B"]}SUCCESS${help_colors["END"]}   - Successful operation"
-	echo -e "  ${help_colors["YELLOW_B"]}WARNING${help_colors["END"]}   - Warning conditions"
-	echo -e "  ${help_colors["RED_B"]}ERROR${help_colors["END"]}     - Error messages"
-	echo -e "  ${help_colors["RBWT"]}CRITICAL${help_colors["END"]}  - Critical conditions"
-	echo
-	echo -e "${help_colors["WHITE_B"]}Log Level Filtering:${help_colors["END"]}"
-	echo -e "  export LOG_LEVEL=DEBUG"
-	echo -e "  set_log_level DEBUG"
-	echo
-	echo -e "${help_colors["WHITE_B"]}Colors:${help_colors["END"]}"
-	echo "  LOGSHURU_COLOR=auto|always|never (default: auto)"
-	echo "  Auto colors terminal output only; always/never override detection."
-	echo "  In auto mode, nonempty NO_COLOR or TERM=dumb disables colors."
-	echo
-	echo -e "${help_colors["WHITE_B"]}Output:${help_colors["END"]}"
-	echo "  LOGSHURU_OUTPUT=stdout|stderr|split (default: stdout)"
-	echo "  Split sends WARNING and above to stderr; lower levels to stdout."
-	echo "  Usage errors use stderr; help, version, and get_log_level use stdout."
-	echo
-	echo -e "${help_colors["WHITE_B"]}Timestamps:${help_colors["END"]}"
-	echo '  LOGSHURU_TIMESTAMP_FORMAT: GNU date format (default: %F %T.%3N)'
-	echo "  On macOS, GNU gdate is used automatically when date lacks %N support."
-	echo "  LOGSHURU_TZ: UTC or installed IANA name (default: inherited TZ/local time)"
-	echo
-	echo -e "${help_colors["WHITE_B"]}File logging:${help_colors["END"]}"
-	echo "  LOGSHURU_FILE: append plain-text copies alongside stream output (default: off)"
-	echo "  Relative paths are anchored at startup/sourcing; parent directories must exist."
-	echo
-	echo -e "${help_colors["WHITE_B"]}Format:${help_colors["END"]}"
-	echo "  LOGSHURU_FORMAT=text|json (default: text)"
-	echo "  JSON emits one UTF-8 object per event, without logger colors."
-	echo
-	echo -e "${help_colors["WHITE_B"]}Author:${help_colors["END"]} Mohammed Mubeen Shaikh"
-	echo -e "${help_colors["WHITE_B"]}Contact:${help_colors["END"]} mubeenomics@gmail.com"
+	printf '%b%s%b - A Bash logger for color-coded logging with multiple log levels and context info.\n' \
+		"${help_colors["WHITE_B"]}" "${0##*/}" "${help_colors["END"]}"
+	printf '\n'
+	printf '%bUsage:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  As CLI:\t%s <log_level> <message>\n' "${0##*/}"
+	printf '  As library:\tsource %s\n' "${0##*/}"
+	printf '             \tlog <log_level> <message>\n'
+	printf '\n'
+	printf '%bExamples:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  %s INFO "Application started"\n' "${0##*/}"
+	printf '  %s ERROR "Failed to connect to database"\n' "${0##*/}"
+	printf '  source %s && log DEBUG "Debug message"\n' "${0##*/}"
+	printf '\n'
+	printf '%bAvailable log levels:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  %bTRACE%b     - Detailed tracing information\n' "${help_colors["CYAN_B"]}" "${help_colors["END"]}"
+	printf '  %bDEBUG%b     - Debugging messages\n' "${help_colors["BLUE_B"]}" "${help_colors["END"]}"
+	printf '  %bPROCESS%b   - Process-level messages (Default)\n' "${help_colors["PURPLE"]}" "${help_colors["END"]}"
+	printf '  %bINFO%b      - General information\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  %bSUCCESS%b   - Successful operation\n' "${help_colors["GREEN_B"]}" "${help_colors["END"]}"
+	printf '  %bWARNING%b   - Warning conditions\n' "${help_colors["YELLOW_B"]}" "${help_colors["END"]}"
+	printf '  %bERROR%b     - Error messages\n' "${help_colors["RED_B"]}" "${help_colors["END"]}"
+	printf '  %bCRITICAL%b  - Critical conditions\n' "${help_colors["RBWT"]}" "${help_colors["END"]}"
+	printf '\n'
+	printf '%bLog Level Filtering:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  export LOG_LEVEL=DEBUG\n'
+	printf '  set_log_level DEBUG\n'
+	printf '\n'
+	printf '%bColors:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  LOGSHURU_COLOR=auto|always|never (default: auto)\n'
+	printf '  Auto colors terminal output only; always/never override detection.\n'
+	printf '  In auto mode, nonempty NO_COLOR or TERM=dumb disables colors.\n'
+	printf '\n'
+	printf '%bOutput:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  LOGSHURU_OUTPUT=stdout|stderr|split (default: stdout)\n'
+	printf '  Split sends WARNING and above to stderr; lower levels to stdout.\n'
+	printf '  Usage errors use stderr; help, version, and get_log_level use stdout.\n'
+	printf '\n'
+	printf '%bTimestamps:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  LOGSHURU_TIMESTAMP_FORMAT: GNU date format (default: %%F %%T.%%3N)\n'
+	printf '  On macOS, GNU gdate is used automatically when date lacks %%N support.\n'
+	printf '  LOGSHURU_TZ: UTC or installed IANA name (default: inherited TZ/local time)\n'
+	printf '\n'
+	printf '%bFile logging:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  LOGSHURU_FILE: append plain-text copies alongside stream output (default: off)\n'
+	printf '  Relative paths are anchored at startup/sourcing; parent directories must exist.\n'
+	printf '\n'
+	printf '%bFormat:%b\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '  LOGSHURU_FORMAT=text|json (default: text)\n'
+	printf '  JSON emits one UTF-8 object per event, without logger colors.\n'
+	printf '\n'
+	printf '%bAuthor:%b Mohammed Mubeen Shaikh\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
+	printf '%bContact:%b mubeenomics@gmail.com\n' "${help_colors["WHITE_B"]}" "${help_colors["END"]}"
 }
 
 # Check if log level should be printed
@@ -281,9 +322,15 @@ _logshuru_should_log() {
 	[[ $message_level_num -ge $current_level_num ]]
 }
 
-# Public entry points skip their wrapper frame when capturing application context.
+# Public entry points. The readiness gate makes a failed initialization
+# explicit: callers get a clear diagnostic instead of emitting with unset
+# settings or hitting the shell's "command not found".
 log() {
-	_logshuru_emit 2 "$@"
+	if [[ "${_logshuru_ready}" != true ]]; then
+		printf 'Error: logshuru initialization failed; logging is unavailable\n' >&2
+		return 1
+	fi
+	_logshuru_emit "$_logshuru_public_frame" "$@"
 }
 
 # The frame offset is explicit and local to this emission, including setter calls.
@@ -295,45 +342,41 @@ _logshuru_emit() {
 		return 1
 	fi
 
+	# Fold and compare the level under the C locale, so exotic caller locales
+	# cannot reject valid level names. The numeric date specifiers and the
+	# UTF-8 validator are locale-independent.
+	local LC_ALL=C
 	local IFS=' '
 	local level="${1^^}"
 	local message="${*:2}"
 
+	# Colors stay explicit per level; padding derives from the level name.
 	local color=""
 	local level_padded=""
-
 	case "$level" in
 	"TRACE")
 		color="${_logshuru_colors["CYAN_B"]}"
-		level_padded="TRACE   "
 		;;
 	"DEBUG")
 		color="${_logshuru_colors["BLUE_B"]}"
-		level_padded="DEBUG   "
 		;;
 	"PROCESS")
 		color="${_logshuru_colors["PURPLE"]}"
-		level_padded="PROCESS "
 		;;
 	"INFO")
 		color="${_logshuru_colors["WHITE_B"]}"
-		level_padded="INFO    "
 		;;
 	"SUCCESS")
 		color="${_logshuru_colors["GREEN_B"]}"
-		level_padded="SUCCESS "
 		;;
 	"WARNING")
 		color="${_logshuru_colors["YELLOW_B"]}"
-		level_padded="WARNING "
 		;;
 	"ERROR")
 		color="${_logshuru_colors["RED_B"]}"
-		level_padded="ERROR   "
 		;;
 	"CRITICAL")
 		color="${_logshuru_colors["RBWT"]}"
-		level_padded="CRITICAL"
 		;;
 	*)
 		local error_color="" error_reset=""
@@ -341,11 +384,12 @@ _logshuru_emit() {
 			error_color="${_logshuru_colors["RED_B"]}"
 			error_reset="${_logshuru_colors["END"]}"
 		fi
-		printf '%bInvalid log level:%b %s\nValid levels: %s\n' \
+		printf '%bError: Invalid log level:%b %s\nValid levels: %s\n' \
 			"$error_color" "$error_reset" "$level" "$_logshuru_valid_levels" >&2
 		return 1
 		;;
 	esac
+	printf -v level_padded '%-8s' "$level"
 
 	if ! _logshuru_should_log "$level"; then return 0; fi
 
@@ -413,6 +457,11 @@ _logshuru_emit() {
 	local output_status=0
 	if ! printf '%s' "$stream_record" >&"$output_fd"; then
 		output_status=1
+		# Name the failing destination explicitly. Skip the diagnostic when
+		# stderr itself is the failing target, since it cannot receive it.
+		if [[ $output_fd != 2 ]]; then
+			printf 'Error: Failed to write log record to stdout\n' >&2 || :
+		fi
 	fi
 
 	# Attempt both destinations independently, even if the stream write failed.
@@ -430,28 +479,37 @@ _logshuru_emit() {
 
 # Set log level
 set_log_level() {
+	if [[ "${_logshuru_ready}" != true ]]; then
+		printf 'Error: logshuru initialization failed; logging is unavailable\n' >&2
+		return 1
+	fi
 	if [[ $# -ne 1 ]]; then
 		printf 'Error: Expected exactly one log level\nUsage: set_log_level <log_level>\n' >&2
 		return 1
 	fi
 
 	local new_level="$1"
-	new_level=${new_level^^}
+	local new_level_input=$new_level
+	new_level=$(_logshuru_upper "$new_level")
 	if [[ -n "$new_level" && -n "${_logshuru_levels[$new_level]:-}" ]]; then
 		export LOG_LEVEL="$new_level"
 		_logshuru_current_log_level="$new_level"
 		# Propagate notification failures even when the caller handles our status.
-		_logshuru_emit 2 INFO "Current log level: $_logshuru_current_log_level"
+		_logshuru_emit "$_logshuru_public_frame" INFO "Current log level: $_logshuru_current_log_level"
 	else
-		printf "Warning: '%s' is not a valid log level.\nValid levels: %s\n" \
-			"$new_level" "$_logshuru_valid_levels" >&2
+		printf 'Error: Invalid log level: %s\nValid levels: %s\n' \
+			"$new_level_input" "$_logshuru_valid_levels" >&2
 		return 1
 	fi
 }
 
 # Get current log level
 get_log_level() {
-	echo "$_logshuru_current_log_level"
+	if [[ "${_logshuru_ready}" != true ]]; then
+		printf 'Error: logshuru initialization failed; logging is unavailable\n' >&2
+		return 1
+	fi
+	printf '%s\n' "$_logshuru_current_log_level"
 }
 
 # Check if script is sourced
@@ -478,13 +536,25 @@ _logshuru_main() {
 			reset="${_logshuru_colors["END"]}"
 		fi
 		printf '%bError: Missing required arguments%b\n' "$error_color" "$reset" >&2
-		echo "Usage: ${0##*/} <log_level> <message>" >&2
-		echo "Try '${0##*/} --help' for more information." >&2
+		printf 'Usage: %s <log_level> <message>\n' "${0##*/}" >&2
+		printf "Try '%s --help' for more information.\n" "${0##*/}" >&2
 		exit 1
 	fi
 
 	log "$@"
 }
+
+# Validate and commit configuration. A failed initialization prints the
+# offending setting and returns failure to a sourcing caller (or exits when
+# run as the CLI); it leaves any previously committed state untouched and the
+# public API defined with a clear unavailable diagnostic.
+if ! _logshuru_apply_settings; then
+	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+		return 1
+	else
+		exit 1
+	fi
+fi
 
 # Child Bash processes must source the library to initialize functions and state.
 if ! _logshuru_is_sourced; then

@@ -106,7 +106,7 @@ setup() {
 		' bash "$LOGSHURU" "$level"
 		[ "$status" -eq 1 ]
 		[ -z "$output" ]
-		[[ "$stderr" == *"not a valid log level"* ]]
+		[[ "$stderr" == *"Error: Invalid log level:"* ]]
 		[[ "$stderr" == *"Valid levels:"* ]]
 		[[ "$stderr" != *"bad array subscript"* ]]
 	done
@@ -125,7 +125,7 @@ setup() {
 		[ "$status" -eq 0 ]
 		[[ "$output" == *"still active"* ]]
 		[[ "$output" != *"must be filtered"* ]]
-		[[ "$stderr" == *"not a valid log level"* ]]
+		[[ "$stderr" == *"Error: Invalid log level:"* ]]
 		[[ "$stderr" != *"bad array subscript"* ]]
 	done
 }
