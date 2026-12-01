@@ -3,6 +3,8 @@
 # Regression tests for initialization semantics: transactional settings commit,
 # TZDIR anchoring, locale-safe level matching, and failure diagnostics.
 
+# shellcheck disable=SC2016
+
 bats_require_minimum_version 1.5.0
 
 # shellcheck source=test_helper.bash

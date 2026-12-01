@@ -3,6 +3,8 @@
 # Feature tests: CLI option flags, split threshold, sanitize mode, file
 # locking, and the environment doctor.
 
+# shellcheck disable=SC2016
+
 bats_require_minimum_version 1.5.0
 
 # shellcheck source=test_helper.bash
