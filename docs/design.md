@@ -14,9 +14,34 @@ policy: an application can recover from an ERROR event, while a failed log write
 can still matter operationally. The [command example](../examples/README.md)
 explicitly chooses best-effort lifecycle logging after successful initialization.
 
-Only `log`, `set_log_level`, and `get_log_level` are public functions. Private
+Only `log`, `set_log_level`, `get_log_level`, `report`, and `report_summary` are
+public functions. Private
 `_logshuru_*` state/helpers avoid collisions with common caller names. Their
 implementation may change without becoming another supported API.
+
+## Check reporting
+
+`report`/`report_summary` are a second contract on the same single-file
+artifact, not a second file: distribution stays one download with one
+checksum, and child shells initialize both layers with one source. The layer
+exists because applications kept hand-rolling it — the environment doctor
+counted failures privately, and consumer preflights tallied with plain
+printf lines that no JSON mode or file copy ever saw.
+
+The logger's boundary is unchanged. Severity still never terminates; the
+only status-carrying call is `report_summary`, which the application invokes
+and handles explicitly, mirroring how the setter carries its own notification
+failures. Counting precedes threshold filtering: a suppressed line still
+counts, so a summary's status cannot depend on the display level. Each
+status maps onto a severity so routing, filtering, and failure semantics
+reuse the record machinery instead of growing a parallel one.
+
+Counters are plain shell globals: a fresh source resets them, and subshell
+increments are lost. That limitation is documented rather than solved with
+file-backed state — consistent with the command example's cancellation
+limitation, honesty over machinery. There is no CLI form for the same
+reason there is no caller-context form: a separate process cannot tally a
+parent shell's counters.
 
 ## Explicit initialization
 

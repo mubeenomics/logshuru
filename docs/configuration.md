@@ -198,7 +198,14 @@ LOGSHURU_FORMAT=json LOGSHURU_TZ=UTC \
 | `file` | string | Caller basename, cli, or unknown |
 | `function` | string | Immediate caller, main at top level, or cli |
 | `line` | number | One-based call line; 0 means unavailable |
+| `status` | string | Check-reporting status; present on `report`/`report_summary` records only |
 | `message` | string | Original message, fragments joined as in text mode |
+
+Records emitted by [check reporting](usage.md#check-reporting) add the
+`status` field between `line` and `message`; `log` records omit it. In text
+mode those records render as compact status lines (`  [ OK ] message`, and
+section headers) without timestamps or caller context, so check tables stay
+readable; the compact rendering applies only to them.
 
 See [source context](usage.md#source-context) for invocation details. JSON does
 not change timestamp defaults: the example explicitly chooses UTC and an

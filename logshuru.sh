@@ -11,7 +11,7 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2))); 
 fi
 
 # Internal state and helpers use a reserved project namespace.
-_logshuru_version="2.2.0"
+_logshuru_version="2.3.0-dev"
 _logshuru_default_log_level="PROCESS"
 
 # The ordered level names are the single source for the valid-level list and
@@ -30,6 +30,22 @@ for _logshuru_entry in "${_logshuru_level_order[@]}"; do
 done
 _logshuru_valid_levels=${_logshuru_valid_levels% }
 unset _logshuru_entry _logshuru_severity
+
+# Check-reporting statuses (public: report and report_summary). The ordered
+# array is the single source for the valid-status list, mirroring the level
+# table above. Per-status severity, tag, and color resolve at emission; the
+# counters are runtime tallies, deliberately outside the settings transaction,
+# and a fresh source starts them at zero.
+declare -ga _logshuru_report_order
+_logshuru_report_order=(ok info warn fail fixed skip section)
+declare -gA _logshuru_report_counts
+_logshuru_report_counts=()
+_logshuru_valid_report_statuses=''
+for _logshuru_entry in "${_logshuru_report_order[@]}"; do
+	_logshuru_valid_report_statuses+="$_logshuru_entry "
+done
+_logshuru_valid_report_statuses=${_logshuru_valid_report_statuses% }
+unset _logshuru_entry
 
 # ANSI color definitions
 # Separate declaration from assignment for Bash 4.2's function-sourcing behavior.
@@ -346,74 +362,67 @@ _logshuru_append_locked() {
 }
 
 # Environment doctor: verify the capabilities logshuru depends on and report
-# the active settings. Returns 1 when a required check fails; capability
+# the active settings. Every line is a report record, so JSON mode and file
+# copies capture the checks like any other event, and the exit status comes
+# from the failure tally. Returns 1 when a required check fails; capability
 # downgrades are reported as warnings.
 _logshuru_doctor() {
-	local _failures=0 _probe
+	local _probe _stdout_state _stderr_state
 
-	printf 'logshuru %s doctor\n' "$_logshuru_version"
-	printf 'bash: %s\n' "$BASH_VERSION"
+	report info "logshuru $_logshuru_version doctor"
+	report info "bash: $BASH_VERSION"
 	if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 2))); then
-		printf '  OK: meets the Bash 4.2+ requirement\n'
+		report ok "meets the Bash 4.2+ requirement"
 	else
-		printf '  FAIL: Bash 4.2 or later is required\n'
-		_failures=$((_failures + 1))
+		report fail "Bash 4.2 or later is required"
 	fi
 
 	_logshuru_resolve_date_cmd
 	if _probe=$(date +%3N 2>/dev/null) && [[ "$_probe" =~ ^[0-9]{3}$ ]]; then
-		printf '  OK: date provides millisecond timestamps (%s)\n' "$_logshuru_date_cmd"
+		report ok "date provides millisecond timestamps ($_logshuru_date_cmd)"
 	elif command -v gdate >/dev/null 2>&1; then
-		printf '  OK: gdate provides millisecond timestamps (%s)\n' "$_logshuru_date_cmd"
+		report ok "gdate provides millisecond timestamps ($_logshuru_date_cmd)"
 	else
-		printf '  WARN: no date/gdate with %%N support; timestamps lose milliseconds (%s)\n' "$_logshuru_date_cmd"
+		report warn "no date/gdate with %N support; timestamps lose milliseconds ($_logshuru_date_cmd)"
 	fi
 
 	case "$_logshuru_timezone" in
-	"") printf '  OK: timezone inherited from the environment\n' ;;
-	UTC) printf '  OK: timezone fixed to UTC\n' ;;
+	"") report ok "timezone inherited from the environment" ;;
+	UTC) report ok "timezone fixed to UTC" ;;
 	*)
 		if [[ -f "$_logshuru_zoneinfo_dir/$_logshuru_timezone" ]]; then
-			printf '  OK: zone %s resolves under %s\n' "$_logshuru_timezone" "$_logshuru_zoneinfo_dir"
+			report ok "zone $_logshuru_timezone resolves under $_logshuru_zoneinfo_dir"
 		else
-			printf '  FAIL: zone %s is missing under %s\n' "$_logshuru_timezone" "$_logshuru_zoneinfo_dir"
-			_failures=$((_failures + 1))
+			report fail "zone $_logshuru_timezone is missing under $_logshuru_zoneinfo_dir"
 		fi
 		;;
 	esac
 
-	printf '  color mode: %s (stdout %s, stderr %s, TERM=%s, NO_COLOR=%s)\n' \
-		"$_logshuru_color_mode" \
-		"$([[ -t 1 ]] && printf terminal || printf redirected)" \
-		"$([[ -t 2 ]] && printf terminal || printf redirected)" \
-		"${TERM:-unset}" "${NO_COLOR:-unset}"
+	if [[ -t 1 ]]; then _stdout_state=terminal; else _stdout_state=redirected; fi
+	if [[ -t 2 ]]; then _stderr_state=terminal; else _stderr_state=redirected; fi
+	report info "color mode: $_logshuru_color_mode (stdout $_stdout_state, stderr $_stderr_state, TERM=${TERM:-unset}, NO_COLOR=${NO_COLOR:-unset})"
 
 	if [[ -n "$_logshuru_file" ]]; then
 		local _file_dir=${_logshuru_file%/*}
 		if [[ -d "$_file_dir" && -w "$_file_dir" ]]; then
-			printf '  OK: log file directory is writable: %s\n' "$_file_dir"
+			report ok "log file directory is writable: $_file_dir"
 		else
-			printf '  FAIL: log file directory is missing or unwritable: %s\n' "$_file_dir"
-			_failures=$((_failures + 1))
+			report fail "log file directory is missing or unwritable: $_file_dir"
 		fi
 		if ((_logshuru_file_lock)); then
 			if command -v flock >/dev/null 2>&1; then
-				printf '  OK: flock is available for locked appends\n'
+				report ok "flock is available for locked appends"
 			else
-				printf '  WARN: flock is unavailable; LOGSHURU_FILE_LOCK appends unlocked\n'
+				report warn "flock is unavailable; LOGSHURU_FILE_LOCK appends unlocked"
 			fi
 		fi
 	else
-		printf '  OK: file logging disabled (LOGSHURU_FILE is unset)\n'
+		report ok "file logging disabled (LOGSHURU_FILE is unset)"
 	fi
 
-	printf 'settings: level=%s output=%s split=%s format=%s sanitize=%s\n' \
-		"$_logshuru_current_log_level" "$_logshuru_output_mode" \
-		"$_logshuru_split_level" "$_logshuru_format" "$_logshuru_sanitize"
+	report info "settings: level=$_logshuru_current_log_level output=$_logshuru_output_mode split=$_logshuru_split_level format=$_logshuru_format sanitize=$_logshuru_sanitize"
 
-	if ((_failures > 0)); then
-		return 1
-	fi
+	report_summary doctor || return 1
 	return 0
 }
 
@@ -504,6 +513,39 @@ _logshuru_should_log() {
 	[[ -z "$message_level_num" ]] && message_level_num=${_logshuru_levels["PROCESS"]}
 
 	[[ $message_level_num -ge $current_level_num ]]
+}
+
+# Write the assembled stream and file records to their destinations
+# independently: a failed stream must not prevent the file copy, and vice
+# versa; no rollback can undo bytes already written. Shared by the log and
+# report emitters so the failure statuses cannot drift apart.
+_logshuru_deliver() {
+	local output_fd=$1 stream_record=$2 file_record=$3
+	local output_status=0
+	if ! printf '%s' "$stream_record" >&"$output_fd"; then
+		output_status=1
+		# Name the failing destination explicitly. Skip the diagnostic when
+		# stderr itself is the failing target, since it cannot receive it.
+		if [[ $output_fd != 2 ]]; then
+			printf 'Error: Failed to write log record to stdout\n' >&2 || :
+		fi
+	fi
+
+	# Attempt both destinations independently, even if the stream write failed.
+	if [[ -n "$_logshuru_file" ]]; then
+		if [[ -e "$_logshuru_file" && ! -f "$_logshuru_file" ]]; then
+			printf 'Error: Log file is not a regular file: %s\n' "$_logshuru_file" >&2
+			output_status=1
+		elif ((_logshuru_file_lock)); then
+			if ! _logshuru_append_locked "$file_record"; then
+				output_status=1
+			fi
+		elif ! printf '%s' "$file_record" >>"$_logshuru_file"; then
+			printf 'Error: Failed to append log file: %s\n' "$_logshuru_file" >&2
+			output_status=1
+		fi
+	fi
+	return "$output_status"
 }
 
 # Public entry points. The readiness gate makes a failed initialization
@@ -645,31 +687,219 @@ _logshuru_emit() {
 			"$date" "$level_padded" "$file_path" "$func_name" "$line_no" "$message"
 	fi
 
-	local output_status=0
-	if ! printf '%s' "$stream_record" >&"$output_fd"; then
-		output_status=1
-		# Name the failing destination explicitly. Skip the diagnostic when
-		# stderr itself is the failing target, since it cannot receive it.
-		if [[ $output_fd != 2 ]]; then
-			printf 'Error: Failed to write log record to stdout\n' >&2 || :
+	_logshuru_deliver "$output_fd" "$stream_record" "$file_record"
+}
+
+# Check-reporting public entry points, for scripts that run checks and
+# must both display a readable status table and keep a machine-readable
+# tally: each report line is a first-class record (routing, JSON, file
+# copies) rendered compactly, and report_summary returns 1 when any check
+# failed. The application still owns every exit decision, exactly as with
+# severity: calling report_summary and acting on its status is explicit.
+report() {
+	if [[ "${_logshuru_ready}" != true ]]; then
+		printf 'Error: logshuru initialization failed; logging is unavailable\n' >&2
+		return 1
+	fi
+	_logshuru_report_emit "$_logshuru_public_frame" check "$@"
+}
+
+report_summary() {
+	if [[ "${_logshuru_ready}" != true ]]; then
+		printf 'Error: logshuru initialization failed; logging is unavailable\n' >&2
+		return 1
+	fi
+	if [[ $# -gt 1 || ($# -eq 1 && -z "$1") ]]; then
+		printf 'Error: Expected at most one nonempty label\nUsage: report_summary [label]\n' >&2
+		return 1
+	fi
+	local label=${1:-checks}
+	local summary
+	printf -v summary '%s: %d ok, %d warnings, %d failed; fixes applied: %d, skipped: %d' \
+		"$label" \
+		"${_logshuru_report_counts[ok]:-0}" \
+		"${_logshuru_report_counts[warn]:-0}" \
+		"${_logshuru_report_counts[fail]:-0}" \
+		"${_logshuru_report_counts[fixed]:-0}" \
+		"${_logshuru_report_counts[skip]:-0}"
+	local write_status=0
+	_logshuru_report_emit "$_logshuru_public_frame" summary "$summary" || write_status=1
+	if ((write_status || ${_logshuru_report_counts[fail]:-0} > 0)); then
+		return 1
+	fi
+	return 0
+}
+
+# The report emitter validates the status, counts it, and renders one line.
+# Routing, filtering, timestamps, caller context, JSON serialization, file
+# duplication, and failure statuses intentionally parallel _logshuru_emit;
+# only the rendering differs, so check tables stay readable in text mode
+# while JSON mode and file copies retain the full record schema plus a
+# status field. kind "check" is the public status surface; kind "summary"
+# is report_summary's internal tallies line.
+_logshuru_report_emit() {
+	local caller_frame=$1 kind=$2
+	shift 2
+	local status message status_input=""
+	# Fold and compare the status under the C locale, as with log levels.
+	local LC_ALL=C
+	local IFS=' '
+	if [[ "$kind" == check ]]; then
+		if [[ $# -lt 2 ]]; then
+			printf 'Error: Missing required arguments\nUsage: report <status> <message>\n' >&2
+			return 1
+		fi
+		# Keep the raw input for diagnostics, as configuration errors do.
+		status_input=$1
+		status="${1,,}"
+		message="${*:2}"
+	elif [[ "$kind" == summary ]]; then
+		if [[ $# -ne 1 ]]; then
+			printf 'Error: Missing summary line\n' >&2
+			return 1
+		fi
+		status=summary
+		message="$1"
+	else
+		printf 'Error: Invalid report kind: %s\n' "$kind" >&2
+		return 1
+	fi
+
+	# Each status maps onto a severity level for threshold filtering and
+	# stream routing, keeping its own tag and color for the compact line.
+	local level tag color_key counted=1
+	case "$status" in
+	ok)
+		level=SUCCESS
+		tag=' OK '
+		color_key=GREEN_B
+		;;
+	info)
+		level=INFO
+		tag=INFO
+		color_key=WHITE_B
+		counted=0
+		;;
+	warn)
+		level=WARNING
+		tag=WARN
+		color_key=YELLOW_B
+		;;
+	fail)
+		level=ERROR
+		tag=FAIL
+		color_key=RED_B
+		;;
+	fixed)
+		level=SUCCESS
+		tag='FIX '
+		color_key=GREEN_B
+		;;
+	skip)
+		level=INFO
+		tag=SKIP
+		color_key=CYAN_B
+		;;
+	section)
+		level=INFO
+		tag=''
+		color_key=WHITE_B
+		counted=0
+		;;
+	summary)
+		level=INFO
+		tag=''
+		color_key=WHITE_B
+		counted=0
+		;;
+	*)
+		local error_color="" error_reset=""
+		if _logshuru_color_enabled 2; then
+			error_color="${_logshuru_colors["RED_B"]}"
+			error_reset="${_logshuru_colors["END"]}"
+		fi
+		printf '%bError: Invalid report status:%b %s\nValid statuses: %s\n' \
+			"$error_color" "$error_reset" "$status_input" "$_logshuru_valid_report_statuses" >&2
+		return 1
+		;;
+	esac
+
+	# Count before filtering: the tally records findings even when the
+	# threshold suppresses the line, and report_summary's failure status
+	# must not depend on the display level.
+	if ((counted)); then
+		_logshuru_report_counts[$status]=$((${_logshuru_report_counts[$status]:-0} + 1))
+	fi
+
+	if ! _logshuru_should_log "$level"; then return 0; fi
+
+	local output_fd=1
+	case "$_logshuru_output_mode" in
+	stderr) output_fd=2 ;;
+	split)
+		if ((${_logshuru_levels[$level]} >= ${_logshuru_levels[$_logshuru_split_level]})); then
+			output_fd=2
+		fi
+		;;
+	esac
+
+	local date file_path
+	_logshuru_resolve_date_cmd
+	if ! date=$(_logshuru_timestamp); then
+		printf 'Error: Failed to generate log timestamp\n' >&2
+		return 1
+	fi
+	local func_name line_no
+	if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+		file_path=cli
+		func_name=cli
+		line_no=0
+	else
+		file_path="${BASH_SOURCE[$caller_frame]:-unknown}"
+		file_path="${file_path##*/}"
+		func_name="${FUNCNAME[$caller_frame]:-main}"
+		line_no="${BASH_LINENO[$((caller_frame - 1))]:-0}"
+	fi
+
+	local stream_record file_record
+	if [[ "$_logshuru_format" == json ]]; then
+		local json_timestamp json_level json_file json_function json_status json_message
+		if ! _logshuru_json_string "$date" json_timestamp ||
+			! _logshuru_json_string "$level" json_level ||
+			! _logshuru_json_string "$file_path" json_file ||
+			! _logshuru_json_string "$func_name" json_function ||
+			! _logshuru_json_string "$status" json_status ||
+			! _logshuru_json_string "$message" json_message; then
+			printf 'Error: JSON fields must contain valid UTF-8\n' >&2
+			return 1
+		fi
+		printf -v stream_record '{"timestamp":%s,"level":%s,"file":%s,"function":%s,"line":%s,"status":%s,"message":%s}\n' \
+			"$json_timestamp" "$json_level" "$json_file" "$json_function" "$line_no" "$json_status" "$json_message"
+		file_record="$stream_record"
+	else
+		# Optional text-mode anti-forgery, as in log records.
+		if ((_logshuru_sanitize)); then
+			message=$(_logshuru_sanitize_text "$message")
+		fi
+		local color="${_logshuru_colors[$color_key]}" reset="${_logshuru_colors["END"]}"
+		if ! _logshuru_color_enabled "$output_fd"; then
+			color=""
+			reset=""
+		fi
+		if [[ "$status" == section ]]; then
+			# Interpret escapes only in colors; render the message literally.
+			printf -v stream_record '\n%b== %s ==%b\n' "$color" "$message" "$reset"
+			printf -v file_record '\n== %s ==\n' "$message"
+		elif [[ -n "$tag" ]]; then
+			printf -v stream_record '  [%b%s%b] %s\n' "$color" "$tag" "$reset" "$message"
+			printf -v file_record '  [%s] %s\n' "$tag" "$message"
+		else
+			printf -v stream_record '%s\n' "$message"
+			file_record="$stream_record"
 		fi
 	fi
 
-	# Attempt both destinations independently, even if the stream write failed.
-	if [[ -n "$_logshuru_file" ]]; then
-		if [[ -e "$_logshuru_file" && ! -f "$_logshuru_file" ]]; then
-			printf 'Error: Log file is not a regular file: %s\n' "$_logshuru_file" >&2
-			output_status=1
-		elif ((_logshuru_file_lock)); then
-			if ! _logshuru_append_locked "$file_record"; then
-				output_status=1
-			fi
-		elif ! printf '%s' "$file_record" >>"$_logshuru_file"; then
-			printf 'Error: Failed to append log file: %s\n' "$_logshuru_file" >&2
-			output_status=1
-		fi
-	fi
-	return "$output_status"
+	_logshuru_deliver "$output_fd" "$stream_record" "$file_record"
 }
 
 # Set log level

@@ -133,10 +133,12 @@ setup() {
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"logshuru"*"doctor"* ]]
 	[[ "$output" == *"bash:"* ]]
-	[[ "$output" == *"OK: meets the Bash 4.2+ requirement"* ]]
+	[[ "$output" == *"[ OK ] meets the Bash 4.2+ requirement"* ]]
 	[[ "$output" == *"settings: level=PROCESS output=stdout split=WARNING format=text sanitize=0"* ]]
+	[[ "$output" == *"doctor: "*" ok, "*" warnings, "*" failed; fixes applied: "*" skipped: "* ]]
 
 	run --separate-stderr env LOGSHURU_FILE="$BATS_TEST_TMPDIR/missing-dir/log" bash "$LOGSHURU" --doctor
 	[ "$status" -eq 1 ]
-	[[ "$output" == *"FAIL: log file directory is missing or unwritable"* ]]
+	[[ "$output" == *"[FAIL] log file directory is missing or unwritable"* ]]
+	[[ "$output" == *"doctor: "*" failed"* ]]
 }

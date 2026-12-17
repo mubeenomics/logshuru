@@ -22,7 +22,8 @@ its level would be filtered.
 
 ## Library functions
 
-The public functions are `log`, `set_log_level`, and `get_log_level`. Source before
+The public functions are `log`, `set_log_level`, `get_log_level`, `report`,
+and `report_summary`. Source before
 calling them, and handle initialization failure: an invalid setting prints
 `Error: Invalid <setting>: <value>` plus the valid choices and returns `1`, and if
 that failure is ignored, the functions report that initialization failed rather
@@ -75,6 +76,69 @@ identifies the application's setter call.
 `get_log_level` prints the uppercase active level on stdout. See
 [configuration initialization](configuration.md#initialization) for environment
 defaults and normalization.
+
+## Check reporting
+
+`report` and `report_summary` serve scripts that run checks — preflights,
+validators, environment audits — and need both a readable status table and a
+machine-readable tally:
+
+```bash
+source "$HOME/.local/bin/logshuru" || exit 1
+report section "1. Requirements"
+if [[ -x "$TOOL" ]]; then
+    log INFO "probing $TOOL"
+    report ok "tool is executable"
+else
+    report fail "tool is missing: $TOOL"
+fi
+report_summary || exit 1
+```
+
+Statuses fold case-insensitively like levels. Each maps onto a severity for
+threshold filtering and stream routing, keeping its own tag and color:
+
+| Status | Text line | Severity | Counted |
+| --- | --- | --- | --- |
+| `ok` | `  [ OK ] message` | SUCCESS | yes |
+| `info` | `  [INFO] message` | INFO | no |
+| `warn` | `  [WARN] message` | WARNING | yes |
+| `fail` | `  [FAIL] message` | ERROR | yes |
+| `fixed` | `  [FIX ] message` | SUCCESS | yes |
+| `skip` | `  [SKIP] message` | INFO | yes |
+| `section` | blank line, then `== message ==` | INFO | no |
+
+Text mode renders these compact lines without timestamps or caller context so
+check tables stay readable; colors apply to the tag (the whole line for
+`section`). JSON mode emits the standard record schema plus a `"status"`
+field; see the [configuration reference](configuration.md#json-lines). All
+[settings](configuration.md) apply unchanged: in split mode `warn`/`fail`
+reach stderr, and every record duplicates to `LOGSHURU_FILE`.
+
+`report_summary [label]` prints
+`<label>: N ok, N warnings, N failed; fixes applied: A, skipped: S`
+(default label `checks`) and returns `1` when any check failed or when its own
+write failed, `0` otherwise. Under strict mode, handle the call explicitly:
+
+```bash
+if ! report_summary; then
+    log CRITICAL "preflight failed" || :
+    exit 1
+fi
+```
+
+Counting happens before threshold filtering: a line suppressed by `LOG_LEVEL`
+still increments its tally, so the summary status never depends on the display
+level. Counters are shell state with two consequences, both deliberate: a
+fresh `source` resets them, and increments inside command substitution or
+pipelines are lost with the subshell — structure checks to report from the
+main shell. Invalid statuses return `1` with the valid list on stderr; empty
+messages are valid. The argument contract otherwise mirrors `log`.
+
+There is no CLI form: counters live in the calling shell, which a separate
+process cannot tally. `logshuru --doctor` output is itself report records,
+which is why JSON mode and file copies capture its checks like any other
+event.
 
 ## Strict mode and exit statuses
 

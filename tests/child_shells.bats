@@ -26,7 +26,7 @@ setup() {
 	run --separate-stderr bash -c '
 		source "$1"
 		bash -c '\''
-			for name in log get_log_level set_log_level; do
+			for name in log get_log_level set_log_level report report_summary; do
 				if declare -F "$name"; then
 					exit 1
 				fi

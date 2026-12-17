@@ -11,6 +11,7 @@ scripts for colored text or JSON Lines with timestamps and caller context.
 ## Features
 
 - Eight severity levels with configurable filtering.
+- Check-reporting statuses with running tallies and a summary exit status.
 - File, function, and line context for library calls.
 - Automatic terminal colors, stdout/stderr/split routing, and optional file copies.
 - Custom timestamps/timezones and Bash-only UTF-8 JSON serialization.
@@ -80,7 +81,8 @@ Library calls report the application file, immediate caller function, and line:
 2026-10-25 14:32:45.123 | INFO     | app.sh:main:5 - Application started
 ```
 
-Public functions are `log`, `set_log_level`, and `get_log_level`.
+Public functions are `log`, `set_log_level`, `get_log_level`, `report`, and
+`report_summary`.
 See the [usage guide](docs/usage.md) for arguments, strict mode, child shells,
 source context, and recipes.
 
@@ -141,7 +143,7 @@ precedence, stream routing, colors, timestamps, file failures, and JSON schema.
 - [Installation](docs/installation.md): downloads, checksums, dependencies, platforms.
 - [Usage](docs/usage.md): CLI/library APIs, statuses, strict mode, context, recipes.
 - [Configuration](docs/configuration.md): full settings and output reference.
-- [Command-runner example](examples/README.md): lifecycle logs around an arbitrary command.
+- [Examples](examples/README.md): command-runner lifecycle logs and the check-reporting preflight demo.
 - [Design](docs/design.md): rationale and implementation boundaries.
 - [Contributing](CONTRIBUTING.md): development tools, tests, formatting, and CI.
 - [Release procedure](RELEASING.md): versioning, tagging, and publishing releases.

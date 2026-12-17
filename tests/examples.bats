@@ -9,6 +9,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
 	EXAMPLE="$BATS_TEST_DIRNAME/../examples/run_command.sh"
+	CHECKS_DEMO="$BATS_TEST_DIRNAME/../examples/checks_demo.sh"
 	FIXTURE="$BATS_TEST_DIRNAME/fixtures/example_command.bash"
 	export LOG_LEVEL=PROCESS LOGSHURU_COLOR=never LOGSHURU_FORMAT=text
 	unset LOGSHURU_OUTPUT LOGSHURU_FILE LOGSHURU_TIMESTAMP_FORMAT LOGSHURU_TZ
@@ -163,4 +164,36 @@ setup() {
 		map(.level) == ["DEBUG", "INFO", "SUCCESS"] and
 		all(.[]; .file == "run_command.sh" and .function == "main" and .line > 0)
 	' >/dev/null
+}
+
+@test "checks demo reports outcomes and exits zero when no check failed" {
+	run --separate-stderr bash "$CHECKS_DEMO"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *$'\n== Preflight demo ==\n'* ]]
+	[[ "$output" == *"  [ OK ] Bash "*" meets the 4.2 floor"* ]]
+	[[ "$output" == *"preflight: "*" ok, "*" warnings, 0 failed; fixes applied: 0, skipped: 0"* ]]
+}
+
+@test "checks demo exits one from its summary when a check fails" {
+	run --separate-stderr bash "$CHECKS_DEMO" "$BATS_TEST_TMPDIR/no-such-dir"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"[FAIL] directory is missing or unwritable: "* ]]
+	[[ "$output" == *"preflight: "*" failed"* ]]
+}
+
+@test "checks demo emits JSON records with status fields and rejects extra arguments" {
+	run --separate-stderr env LOGSHURU_FORMAT=json bash "$CHECKS_DEMO"
+	[ "$status" -eq 0 ]
+	printf '%s\n' "$output" | jq -se '
+		length > 3 and
+		([.[] | .status] | index("section") != null) and
+		([.[] | .status] | index("summary") != null) and
+		([.[] | select(.status == "summary" and (.message | startswith("preflight: ")))] | length == 1) and
+		all(.[]; .file == "checks_demo.sh" and .function == "main" and .line > 0)
+	' >/dev/null
+
+	run --separate-stderr bash "$CHECKS_DEMO" one two
+	[ "$status" -eq 2 ]
+	[ -z "$output" ]
+	[[ "$stderr" == *"Usage:"* ]]
 }
