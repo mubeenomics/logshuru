@@ -12,7 +12,7 @@ Use semantic versions and tags of the form `vMAJOR.MINOR.PATCH`.
   `report`, and `report_summary`.
   `_logshuru_*` names are private implementation details.
 
-The current version is `2.2.0`. Each release's notes collect the changes since
+The current version is `2.3.0`. Each release's notes collect the changes since
 the previous release; the `2.0.0` notes cover everything since the historical
 `1.0.0` baseline. Future development snapshots should use the next planned `-dev`
 version.
