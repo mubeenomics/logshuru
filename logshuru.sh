@@ -11,7 +11,7 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2))); 
 fi
 
 # Internal state and helpers use a reserved project namespace.
-_logshuru_version="2.3.0-dev"
+_logshuru_version="2.3.0"
 _logshuru_default_log_level="PROCESS"
 
 # The ordered level names are the single source for the valid-level list and
