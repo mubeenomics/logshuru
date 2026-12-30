@@ -24,7 +24,7 @@ implementation may change without becoming another supported API.
 `report`/`report_summary` are a second contract on the same single-file
 artifact, not a second file: distribution stays one download with one
 checksum, and child shells initialize both layers with one source. The layer
-exists because applications kept hand-rolling it — the environment doctor
+exists because applications kept hand-rolling it: the environment doctor
 counted failures privately, and consumer preflights tallied with plain
 printf lines that no JSON mode or file copy ever saw.
 
@@ -38,7 +38,7 @@ reuse the record machinery instead of growing a parallel one.
 
 Counters are plain shell globals: a fresh source resets them, and subshell
 increments are lost. That limitation is documented rather than solved with
-file-backed state — consistent with the command example's cancellation
+file-backed state; consistent with the command example's cancellation
 limitation, honesty over machinery. There is no CLI form for the same
 reason there is no caller-context form: a separate process cannot tally a
 parent shell's counters.

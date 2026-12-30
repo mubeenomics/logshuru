@@ -88,6 +88,10 @@ Shell and Bats files use tabs (four-column display width), LF endings, a final
 newline, and no trailing whitespace. [`.editorconfig`](.editorconfig) records
 these settings. Other layout follows shfmt defaults.
 
+Prose and comments use ASCII punctuation only: no em dashes (U+2014) or en
+dashes (U+2013). Rework the sentence with commas, parentheses, semicolons, or
+colons instead. CI rejects both characters.
+
 Check without modifying files:
 
 ```bash
@@ -115,6 +119,11 @@ done
 shellcheck logshuru.sh examples/*.sh tests/*.bats tests/*.bash tests/fixtures/*.bash
 shfmt -ln bash -d logshuru.sh examples/*.sh tests/*.bash tests/fixtures/*.bash
 shfmt -ln bats -d tests/*.bats
+em=$'\u2014' en=$'\u2013'
+if grep -rIn -e "$em" -e "$en" --exclude-dir=.git .; then
+    printf 'Em/en dashes found; rework with ASCII punctuation\n' >&2
+    exit 1
+fi
 bats tests
 ```
 
@@ -127,7 +136,8 @@ a full runtime rerun is needed when executable code or its behavior changes.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on push, pull request,
 and manual dispatch. The Ubuntu 22.04 checks job runs the syntax, ShellCheck,
-Bash/Bats formatting, and Bats commands above as separate steps.
+Bash/Bats formatting, typographic-dash, and Bats commands above as separate
+steps.
 
 Runtime jobs build Bash 4.2, 4.4, and 5.2 from pinned GNU archives and run syntax
 checks plus the full suite. Each selected interpreter is first on PATH for Bats

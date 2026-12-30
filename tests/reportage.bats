@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 
-# Check-reporting tests: the report/report_summary layer — aligned status
+# Check-reporting tests: the report/report_summary layer (aligned status
 # tags, counters, summary status, count-before-filter, routing, the JSON
 # status field, file copies, caller context, strict-mode exit policy, and
-# the documented subshell limitation.
+# the documented subshell limitation).
 
 # Variables in child Bash command strings expand in that child, not in Bats.
 # shellcheck disable=SC2016

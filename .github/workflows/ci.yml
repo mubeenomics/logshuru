@@ -87,6 +87,16 @@ jobs:
       - name: Check Bats formatting
         run: shfmt -ln bats -d tests/*.bats
 
+      - name: Reject typographic dashes
+        run: |
+          # Em dash (U+2014) and en dash (U+2013) stay out of prose and
+          # comments; see CONTRIBUTING.md (Formatting).
+          em=$'\u2014' en=$'\u2013'
+          if grep -rIn -e "$em" -e "$en" --exclude-dir=.git .; then
+              printf 'Em/en dashes found; rework with ASCII punctuation\n' >&2
+              exit 1
+          fi
+
       - name: Run Bats tests
         run: bats tests
 

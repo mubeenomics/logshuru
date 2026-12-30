@@ -27,7 +27,7 @@ levels/enums fail initialization with status `1` and a uniform stderr
 diagnostic (`Error: Invalid <setting>: <value>` followed by the valid choices).
 Validation is transactional: every setting is checked before anything is
 committed, so a failed source leaves previously initialized state exactly as it
-was, and a failed first source leaves the public functions defined — they
+was, and a failed first source leaves the public functions defined; they
 return `1` with `Error: logshuru initialization failed; logging is unavailable`
 instead of the shell's `command not found`. Handle the failed source before
 continuing; logging cannot proceed with invalid settings.

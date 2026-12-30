@@ -79,8 +79,8 @@ defaults and normalization.
 
 ## Check reporting
 
-`report` and `report_summary` serve scripts that run checks — preflights,
-validators, environment audits — and need both a readable status table and a
+`report` and `report_summary` serve scripts that run checks (preflights,
+validators, environment audits) and need both a readable status table and a
 machine-readable tally:
 
 ```bash
@@ -131,7 +131,7 @@ Counting happens before threshold filtering: a line suppressed by `LOG_LEVEL`
 still increments its tally, so the summary status never depends on the display
 level. Counters are shell state with two consequences, both deliberate: a
 fresh `source` resets them, and increments inside command substitution or
-pipelines are lost with the subshell — structure checks to report from the
+pipelines are lost with the subshell, so structure checks to report from the
 main shell. Invalid statuses return `1` with the valid list on stderr; empty
 messages are valid. The argument contract otherwise mirrors `log`.
 
@@ -199,8 +199,8 @@ A text record includes timestamp, padded level, and source context:
 **Untrusted messages:** preserved newlines/terminal escapes can imitate additional
 records or formatting. Use [JSON mode](configuration.md#json-lines) for single-line
 framing of untrusted messages or metadata, including source filenames/timestamps.
-For text mode, `LOGSHURU_SANITIZE=1` renders control bytes visibly — newlines
-become `\n`, escape bytes become `\e`/`\xHH` — so untrusted text cannot forge
+For text mode, `LOGSHURU_SANITIZE=1` renders control bytes visibly (newlines
+become `\n`, escape bytes become `\e`/`\xHH`), so untrusted text cannot forge
 records or inject formatting.
 
 ## CLI options
@@ -219,9 +219,9 @@ logshuru --color always INFO "Colors even when redirected"
 logshuru --level DEBUG -- ERROR "Level as a literal argument"
 ```
 
-`logshuru --doctor` verifies the environment — Bash version, date millisecond
+`logshuru --doctor` verifies the environment (Bash version, date millisecond
 capability, zone resolution, color/terminal detection, file-sink directory
-writability, and flock availability when locking is enabled — then prints the
+writability, and flock availability when locking is enabled), then prints the
 active settings. It returns `1` when a required check fails; capability
 downgrades are warnings.
 
